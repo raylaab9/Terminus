@@ -239,6 +239,12 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
         _cloneArchitecture = target->cloneArchitecture ? @(target->cloneArchitecture) : nil;
         _cloneMLIR = _cloneArchitecture ? clone_mlir_for_architecture(_cloneArchitecture, NO) : nil;
         _legacyCloneMLIR = _cloneArchitecture ? clone_mlir_for_architecture(_cloneArchitecture, YES) : nil;
+        if (target->aneSubtype == 4 && _cloneMLIR && _legacyCloneMLIR) {
+            // Subtype 4 (h13) compilers prefer the older MPS dialect first (lara-f2 behavior).
+            NSData* tmpMLIR = _cloneMLIR;
+            _cloneMLIR = _legacyCloneMLIR;
+            _legacyCloneMLIR = tmpMLIR;
+        }
         if (_cloneArchitecture) {
             SEL modelWithConstants = NSSelectorFromString(@"modelAtURL:key:mpsConstants:");
             SEL compileSelector = NSSelectorFromString(@"compileModel:options:qos:error:");
