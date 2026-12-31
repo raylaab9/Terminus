@@ -57,3 +57,31 @@ void DemoRun(BOOL remoteCall, void (^completion)(BOOL)) {
       finish(passed);
     });
 }
+
+
+void DemoRunSbxEscape(void (^completion)(BOOL passed)) {
+    void (^finish)(BOOL) = [completion copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      int status = krw_init(^(NSString* line) { DemoLog(line); });
+      if (status != KRWStatusOK) {
+          DemoLog([NSString stringWithFormat:@"SBX krw_init failed: %@", krw_last_error()]);
+          krw_deinit();
+          finish(NO);
+          return;
+      }
+      KRWInfo info = krw_info();
+      DemoLog([NSString stringWithFormat:@"SBX krw ready slide=%#llx base=%#llx", info.kernelSlide, info.kernelBase]);
+      NSError* error = nil;
+      BOOL passed = krw_duo_sbx_escape(^(NSString* line) { DemoLog(line); }, &error);
+      if (!passed) DemoLog([NSString stringWithFormat:@"SBX ESCAPE FAILED: %@", error.localizedDescription ?: @"unknown"]);
+      if (krw_duo_worker_io_quarantined()) {
+          DemoLog(@"SBX RemoteCall retained unsafe kernel state; reboot required");
+          passed = NO;
+      } else if (krw_deinit() != KRWStatusOK) {
+          DemoLog(@"SBX KRW cleanup failed");
+          passed = NO;
+      }
+      if (passed) DemoLog(@"SBX ESCAPE PASS");
+      finish(passed);
+    });
+}
