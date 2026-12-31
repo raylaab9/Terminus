@@ -863,7 +863,7 @@ static BOOL RCDuoRunSandboxExtension(RCDuoAddressSpace* space, uint64_t targetTh
         if (consumed == 1) consumedCount++;
     }
 
-    NSString* report = [NSMutableString stringWithFormat:@"target=%s consumed=%d\n", targetName, consumedCount];
+    NSMutableString* report = [NSMutableString stringWithFormat:@"target=%s consumed=%d\n", targetName, consumedCount];
     const char* testDirs[] = {"/private/var/mobile/Media", "/private/var/mobile/Library", "/private/var/mobile"};
     for (int i = 0; i < 3; ++i) {
         DIR* d = opendir(testDirs[i]);
