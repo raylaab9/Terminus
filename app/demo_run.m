@@ -6,7 +6,10 @@
 
 #import <mach-o/loader.h>
 
+#import <os/log.h>
+
 static void DemoLog(NSString* line) {
+    os_log_info(OS_LOG_DEFAULT, "[Demo] %{public}@", line);
     NSLog(@"[Demo] %@", line);
 }
 
