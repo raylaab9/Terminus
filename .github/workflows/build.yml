@@ -45,6 +45,20 @@ jobs:
           cp -R /tmp/Terminus/Build/Products/Release-iphoneos/Terminus.app /tmp/TerminusIPA/Payload/
           ditto -c -k --sequesterRsrc --keepParent /tmp/TerminusIPA/Payload artifacts/Terminus.ipa
 
+      - name: Push IPA to built-ipa branch
+        run: |
+          set -euo pipefail
+          cp artifacts/Terminus.ipa /tmp/Terminus.ipa
+          git checkout --orphan built-ipa
+          git rm -rf . || true
+          mkdir -p ipa
+          cp /tmp/Terminus.ipa ipa/Terminus.ipa
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f ipa/Terminus.ipa
+          git commit -m "Built Terminus IPA for iPhone13,3 24B156"
+          git push origin built-ipa --force
+
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
