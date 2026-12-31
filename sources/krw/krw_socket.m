@@ -89,13 +89,11 @@ static void socket_set_range(KRWSocketMessageHeader* message, uint64_t address, 
 }
 
 static ssize_t socket_read_range(KRWSocketMessageHeader* message, int fd, uint64_t address, void* output, uint32_t size, int flags) {
-    syslog(LOG_ALERT, "KRWDBG socket_read_range addr=0x%llx size=%u flags=0x%x", (unsigned long long)address, size, flags);
     socket_set_range(message, address, size, (int32_t)size);
     return recv(fd, output, size, flags);
 }
 
 static ssize_t socket_write_range(KRWSocketMessageHeader* message, int fd, uint64_t address, const void* input, uint32_t size, int flags) {
-    syslog(LOG_ALERT, "KRWDBG socket_write_range addr=0x%llx size=%u flags=0x%x", (unsigned long long)address, size, flags);
     socket_set_range(message, address, size, 0);
     return send(fd, input, size, flags);
 }
