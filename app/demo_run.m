@@ -94,3 +94,33 @@ void DemoRunSbxEscape(void (^completion)(BOOL passed)) {
       finish(passed);
     });
 }
+
+
+void DemoRunSbxKrw(void (^completion)(BOOL passed)) {
+    void (^finish)(BOOL) = [completion copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      int status = krw_init(^(NSString* line) { DemoLog(line); });
+      if (status != KRWStatusOK) {
+          DemoLog([NSString stringWithFormat:@"SBK krw_init failed: %@", krw_last_error()]);
+          krw_deinit();
+          finish(NO);
+          return;
+      }
+      NSString* layoutErr = nil;
+      if (!RCDemoResolveTarget(&layoutErr)) {
+          DemoLog([NSString stringWithFormat:@"SBK layout failed: %@", layoutErr ?: @"unknown"]);
+          krw_deinit();
+          finish(NO);
+          return;
+      }
+      NSError* error = nil;
+      BOOL passed = krw_duo_patch_sbx_krw(^(NSString* line) { DemoLog(line); }, &error);
+      if (!passed) DemoLog([NSString stringWithFormat:@"SBX KRW ESCAPE FAILED: %@", error.localizedDescription ?: @"unknown"]);
+      if (krw_deinit() != KRWStatusOK) {
+          DemoLog(@"SBK KRW cleanup failed");
+          passed = NO;
+      }
+      if (passed) DemoLog(@"SBX KRW ESCAPE PASS");
+      finish(passed);
+    });
+}
