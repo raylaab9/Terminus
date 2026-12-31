@@ -83,9 +83,10 @@ void DemoRunSbxEscape(void (^completion)(BOOL passed)) {
       BOOL passed = krw_duo_sbx_escape(^(NSString* line) { DemoLog(line); }, &error);
       if (!passed) DemoLog([NSString stringWithFormat:@"SBX ESCAPE FAILED: %@", error.localizedDescription ?: @"unknown"]);
       if (krw_duo_worker_io_quarantined()) {
-          DemoLog(@"SBX RemoteCall retained unsafe kernel state; reboot required");
+          DemoLog(@"SBX RemoteCall retained unsafe state; restoring socket carrier anyway before exit");
           passed = NO;
-      } else if (krw_deinit() != KRWStatusOK) {
+      }
+      if (krw_deinit() != KRWStatusOK) {
           DemoLog(@"SBX KRW cleanup failed");
           passed = NO;
       }
