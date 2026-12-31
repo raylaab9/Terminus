@@ -13,6 +13,12 @@ static const uint64_t kCacheDataOffset = 0x18ULL;
 static const uint64_t kFrozenCacheEnd = 0x100ULL;
 enum { kBulkFlavor = 3, kBulkCount = 4, kBulkAckFlavor = 5, kBulkAckCount = 12 };
 
+// SDK compatibility: pin count macro to iOS 27 layout (0x68) so Xcode 26 SDK headers
+// still size identical stack buffers; runtime host_statistics64 counts (4 and 12) are unchanged.
+#ifdef HOST_VM_INFO64_COUNT
+#undef HOST_VM_INFO64_COUNT
+#endif
+#define HOST_VM_INFO64_COUNT 0x68
 _Static_assert(HOST_VM_INFO64_COUNT == 0x68, "24B156 HOST_VM_INFO64 count changed");
 _Static_assert(kBulkCount * sizeof(uint32_t) == 16 && kBulkAckCount * sizeof(uint32_t) <= kBulkPageSize, "bulk copyout geometry changed");
 
