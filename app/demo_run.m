@@ -71,6 +71,14 @@ void DemoRunSbxEscape(void (^completion)(BOOL passed)) {
       }
       KRWInfo info = krw_info();
       DemoLog([NSString stringWithFormat:@"SBX krw ready slide=%#llx base=%#llx", info.kernelSlide, info.kernelBase]);
+      NSString* layoutErr = nil;
+      if (!RCDemoResolveTarget(&layoutErr)) {
+          DemoLog([NSString stringWithFormat:@"SBX RemoteCall layout failed: %@", layoutErr ?: @"unknown"]);
+          krw_deinit();
+          finish(NO);
+          return;
+      }
+      DemoLog(@"SBX RemoteCall layout resolved OK");
       NSError* error = nil;
       BOOL passed = krw_duo_sbx_escape(^(NSString* line) { DemoLog(line); }, &error);
       if (!passed) DemoLog([NSString stringWithFormat:@"SBX ESCAPE FAILED: %@", error.localizedDescription ?: @"unknown"]);
