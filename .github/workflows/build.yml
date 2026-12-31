@@ -21,8 +21,8 @@ jobs:
 
       - name: Run native C offset validation tests
         run: |
-          clang -std=c11 -Wall -Wextra tests/offsets_test.c sources/kaslr/offsets.c -o "/offsets_test"
-          "/offsets_test"
+          clang -std=c11 -Wall -Wextra -Isources/kaslr tests/offsets_test.c sources/kaslr/offsets.c -o /tmp/offsets_test
+          /tmp/offsets_test
 
       - name: Build Terminus (unsigned)
         run: >-
@@ -32,7 +32,7 @@ jobs:
           -configuration Release
           -sdk iphoneos
           -destination 'generic/platform=iOS'
-          -derivedDataPath "/Terminus"
+          -derivedDataPath /tmp/Terminus
           CODE_SIGNING_ALLOWED=NO
           clean build
 
@@ -40,9 +40,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          mkdir -p "/TerminusIPA/Payload"
-          cp -R "/Terminus/Build/Products/Release-iphoneos/Terminus.app" "/TerminusIPA/Payload/"
-          ditto -c -k --sequesterRsrc --keepParent "/TerminusIPA/Payload" artifacts/Terminus.ipa
+          mkdir -p /tmp/TerminusIPA/Payload
+          cp -R /tmp/Terminus/Build/Products/Release-iphoneos/Terminus.app /tmp/TerminusIPA/Payload/
+          ditto -c -k --sequesterRsrc --keepParent /tmp/TerminusIPA/Payload artifacts/Terminus.ipa
 
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4
