@@ -1274,16 +1274,5 @@ BOOL krw_duo_remote_call(krw_log_block_t logger, NSError** error) {
 }
 
 BOOL krw_duo_sbx_escape(krw_log_block_t logger, NSError** error) {
-    NSError* firstErr = nil;
-    BOOL passed = RCDuoRunOneTarget("lsd", NO, YES, logger, &firstErr);
-    if (passed) return YES;
-    RCLog(logger, @"SBX lsd attempt returned NO err=%@ quarantined=%d", firstErr.localizedDescription ?: @"unknown", gRCDuoWorkerIOQuarantined);
-    if (!gRCDuoWorkerIOQuarantined) {
-        passed = RCDuoRunOneTarget("SpringBoard", NO, YES, logger, error);
-        if (passed) return YES;
-        if (error && !*error) *error = firstErr;
-    } else if (error) {
-        *error = firstErr;
-    }
-    return passed;
+    return RCDuoRunOneTarget("SpringBoard", NO, YES, logger, error);
 }
