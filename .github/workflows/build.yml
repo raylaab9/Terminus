@@ -33,6 +33,7 @@ jobs:
           -sdk iphoneos
           -destination 'generic/platform=iOS'
           -derivedDataPath /tmp/Terminus
+          IPHONEOS_DEPLOYMENT_TARGET=26.0
           CODE_SIGNING_ALLOWED=NO
           clean build
 
