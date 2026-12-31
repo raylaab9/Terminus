@@ -32,7 +32,7 @@ static const KRWModelTemplate kZeroS9 = {"zero_s9_template", 65536, "9c04e4cff00
 // carrier set. A missing pair is unsupported and stops before ANE starts.
 static const KRWCarrierPlan kPlans[] = {
     {.subtype = 3, .redirect = 0, .transientZero = YES, .zeroTemplate = &kZeroH12, .zeroLayout = &krw_zero_h12_layout, .cloneArchitecture = "h12"},
-    {.subtype = 4, .redirect = 0, .transientZero = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 4, .redirect = 0, .transientZero = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = "h13"},
     {.subtype = 4, .redirect = 1, .transientZero = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = "h13"},
     {.subtype = 5, .redirect = 0, .transientZero = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
     {.subtype = 5, .redirect = 1, .transientZero = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
