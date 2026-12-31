@@ -5,6 +5,7 @@
 #import <string.h>
 #import <sys/mman.h>
 #import <sys/socket.h>
+#import <syslog.h>
 #import <unistd.h>
 
 static const uint64_t kSocketPageSize = 0x4000ULL;
@@ -88,11 +89,13 @@ static void socket_set_range(KRWSocketMessageHeader* message, uint64_t address, 
 }
 
 static ssize_t socket_read_range(KRWSocketMessageHeader* message, int fd, uint64_t address, void* output, uint32_t size, int flags) {
+    syslog(LOG_ALERT, "KRWDBG socket_read_range addr=0x%llx size=%u flags=0x%x", (unsigned long long)address, size, flags);
     socket_set_range(message, address, size, (int32_t)size);
     return recv(fd, output, size, flags);
 }
 
 static ssize_t socket_write_range(KRWSocketMessageHeader* message, int fd, uint64_t address, const void* input, uint32_t size, int flags) {
+    syslog(LOG_ALERT, "KRWDBG socket_write_range addr=0x%llx size=%u flags=0x%x", (unsigned long long)address, size, flags);
     socket_set_range(message, address, size, 0);
     return send(fd, input, size, flags);
 }
@@ -335,6 +338,7 @@ static BOOL socket_map_user_page(const KRWKernelLayout* layout, uint64_t slide, 
 
     if (!socket_map_physical_page(layout, slide, &aperture, leaf & tableMask, pageAlias, readWord, readPointer, fail)) return NO;
     uint64_t observed = 0;
+    syslog(LOG_ALERT, "KRWDBG mapped rootVA=0x%llx rootPA=0x%llx leaf=0x%llx pageAlias=0x%llx", (unsigned long long)rootVA, (unsigned long long)rootPA, (unsigned long long)leaf, (unsigned long long)*pageAlias);
     if (!readWord(*pageAlias + kSocketMarkerOffset, &observed, @"shared-page marker")) return NO;
     return observed == kSocketOriginalMarker ? YES : fail(@"shared-page alias marker did not match");
 }
@@ -479,6 +483,7 @@ static BOOL socket_install_and_verify(KRWContext* context, KRWSocketSetup* setup
 
     KRWSocketFail fail = ^BOOL(NSString* message) {
       if (!failure) failure = [message copy];
+      syslog(LOG_ALERT, "KRWDBG FAIL: %s", message.UTF8String);
       return NO;
     };
     KRWSocketReadWord readWord = ^BOOL(uint64_t address, uint64_t* value, NSString* label) {
