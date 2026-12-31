@@ -25,6 +25,7 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             if automatic("--krw-only") { run(remoteCall: false) }
+            else if automatic("--sbx-escape") { runSbxEscape() }
             else if automatic("--auto-run") { run(remoteCall: true) }
         }
     }
@@ -37,6 +38,18 @@ struct ContentView: View {
             .background(Color.white)
             .disabled(running)
             .opacity(running ? 0.55 : 1)
+    }
+    private func runSbxEscape() {
+        guard !running else { return }
+        running = true
+        status = "RUNNING SBX ESCAPE"
+        DemoRunSbxEscape { success in
+            DispatchQueue.main.async {
+                running = false
+                status = success ? "SBX ESCAPE PASS" : "SBX ESCAPE FAILED"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(success ? 0 : 1) }
+            }
+        }
     }
     private func run(remoteCall: Bool) {
         guard !running else { return }
