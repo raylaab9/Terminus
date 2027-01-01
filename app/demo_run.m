@@ -297,10 +297,17 @@ static void P1nPostExecTests(uint64_t mapAddr) {
 void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
     void (^finish)(BOOL) = [completion copy];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-      TXMP1_LOG(@"TXMP1 PROBE START v1p (direct KRW allowsInvalidCode write at EL1-RW txmAS+0x30 + post-deinit exec tests)");
-      int st = krw_init(^(NSString* line) { TXMP1_LOG(@"krw: %@", line); });
+      TXMP1_LOG(@"TXMP1 PROBE START v1q (hardened verified socket setup + krw_init retries + direct allowsInvalidCode write)");
+      int st = -1;
+      for (int attempt = 0; attempt < 8; attempt++) {
+          st = krw_init(^(NSString* line) { TXMP1_LOG(@"krw: %@", line); });
+          if (st == KRWStatusOK) break;
+          TXMP1_LOG(@"krw_init attempt %d failed cleanly: %@ — deinit & retry after 3s", attempt, krw_last_error());
+          krw_deinit();
+          sleep(3);
+      }
       if (st != KRWStatusOK) {
-          TXMP1_LOG(@"krw_init failed cleanly: %@", krw_last_error());
+          TXMP1_LOG(@"krw_init failed cleanly after 8 attempts");
           int ds0 = krw_deinit();
           TXMP1_LOG(@"TXMP1 DONE krw_deinit=%d krw_init_clean_fail", ds0);
           finish(NO);
