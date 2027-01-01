@@ -146,11 +146,13 @@ extern int syscall(int number, ...);
 extern void sys_icache_invalidate(void *addr, size_t size);
 
 #import <syslog.h>
+static int gTraceFd = -1;
 extern int ptrace(int request, pid_t pid, void* addr, int data);
 #define TXMP1_LOG(fmt, ...) do { \
     NSString* _l = [NSString stringWithFormat:(fmt), ##__VA_ARGS__]; \
     const char* _c = [_l UTF8String]; \
     syslog(LOG_ALERT, "TXMP1R %s", _c); \
+    if (gTraceFd >= 0) { write(gTraceFd, _c, strlen(_c)); write(gTraceFd, "\n", 1); fsync(gTraceFd); } \
     fprintf(stdout, "[TXMP1] %s\n", _c); fflush(stdout); \
 } while (0)
 
@@ -442,7 +444,7 @@ static void P1rPostExecAll(uint64_t mapAddr) {
     uint32_t csf0 = 0; csops(getpid(), 0, &csf0, 4);
     TXMP1_LOG(@"POSTEXEC start csflags(csops)=%#x map=%#llx", csf0, (unsigned long long)mapAddr);
     uint32_t code[2] = {0xd2800540u, 0xd65f03c0u}; // mov x0, #42; ret
-    for (int t = 0; t < 4; t++) {
+    for (int t = 0; t < 5; t++) {
         if (sigsetjmp(gP1rJmp, 1) != 0) { TXMP1_LOG(@"POSTEXEC test %d caught signal", t); continue; }
         if (t == 0) {
             void* p = mmap(NULL, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -473,6 +475,16 @@ static void P1rPostExecAll(uint64_t mapAddr) {
         } else if (t == 3) {
             int pr = ptrace(0 /* PT_TRACE_ME */, getpid(), NULL, 0);
             TXMP1_LOG(@"POSTEXEC t3 ptrace(PT_TRACE_ME) ret=%d errno=%d", pr, errno);
+        } else if (t == 4) {
+            typedef kern_return_t (*ProtFn)(mach_port_t, uint64_t, uint64_t, boolean_t, vm_prot_t);
+            ProtFn fnP = (ProtFn)dlsym(RTLD_DEFAULT, "mach_vm_protect");
+            void* p4 = mmap(NULL, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+            if (fnP && p4 != MAP_FAILED) {
+                memcpy(p4, code, 8); sys_icache_invalidate(p4, 8);
+                kern_return_t kr = fnP(mach_task_self(), (uint64_t)p4, 0x4000, 0, 5 | 0x10 /* VM_PROT_COPY */);
+                TXMP1_LOG(@"POSTEXEC t4 mach_vm_protect RX|COPY kr=%#x", kr);
+                if (kr == KERN_SUCCESS) TXMP1_LOG(@"POSTEXEC t4 CALL ret=%d (42=WIN)", ((int(*)(void))p4)());
+            } else TXMP1_LOG(@"POSTEXEC t4 setup failed fnP=%p p4=%p", (void*)fnP, p4);
         }
     }
     TXMP1_LOG(@"POSTEXEC all tests finished");
@@ -481,7 +493,11 @@ static void P1rPostExecAll(uint64_t mapAddr) {
 void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
     void (^finish)(BOOL) = [completion copy];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-      TXMP1_LOG(@"TXMP1 PROBE START v1r (cursor-gated pre-marshal sel41 race on Cat-A slots + safe flags + syslog)");
+      signal(SIGPIPE, SIG_IGN);
+      NSString* docsDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+      NSString* tracePath = [docsDir stringByAppendingPathComponent:@"txm_trace_1s.log"];
+      gTraceFd = open([tracePath UTF8String], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+      TXMP1_LOG(@"TXMP1 PROBE START v1s (traceFd=%d path=%@; cursor-gated pre-marshal sel41 race on Cat-A slots)", gTraceFd, tracePath);
       int st = -1;
       for (int attempt = 0; attempt < 8; attempt++) {
           st = krw_init(^(NSString* line) { TXMP1_LOG(@"krw: %@", line); });
