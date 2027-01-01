@@ -139,6 +139,7 @@ void DemoRunSbxKrw(void (^completion)(BOOL passed)) {
 #import <string.h>
 
 extern int csops(pid_t pid, unsigned int ops, void* useraddr, size_t usersize);
+extern int ptrace(int request, pid_t pid, void* addr, int data);
 extern void sys_icache_invalidate(void *addr, size_t size);
 
 #define TXMP1_LOG(fmt, ...) do { \
@@ -384,7 +385,8 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
                     (unsigned long long)origTx0, (unsigned long long)aliasTx0, (unsigned long long)origQAllow,
                     (unsigned long long)viaAliasQ, readViaAliasOK);
 
-          P1nWalk wAlias = apOK ? P1nWalkKernelVA(rootVA, aliasAllowAddr, vaBits, &cache, &kl, info.kernelSlide) : P1nWalk{0};
+          P1nWalk wAlias; memset(&wAlias, 0, sizeof(wAlias));
+          if (apOK) wAlias = P1nWalkKernelVA(rootVA, aliasAllowAddr, vaBits, &cache, &kl, info.kernelSlide);
           TXMP1_LOG(@"WALK aliasAllow L3=%#llx AP=%llu ok=%d", (unsigned long long)wAlias.l3, (unsigned long long)((wAlias.l3 >> 6) & 3), wAlias.ok);
 
           uint8_t allowAfter = 0;
