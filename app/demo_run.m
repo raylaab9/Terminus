@@ -475,21 +475,49 @@ static void* P1mWorker(void* arg) {
 }
 
 
-static void P1z12DumpProc(const char* tag, uint64_t p) {
-    if (!p || (p >> 32) < 0xfffffff0ULL) { TXMP1_LOG(@"P1Z12 %s proc invalid=%#llx", tag, p); return; }
-    uint64_t roRaw = TXMP1Read64(p + 0x18);
-    uint64_t ro = RCDemoPointerForAccess(roRaw);
-    uint64_t roBackRaw = TXMP1Read64(ro);
-    uint64_t roBack = RCDemoPointerForAccess(roBackRaw);
-    uint64_t ucRaw = TXMP1Read64(ro + 0x10);
-    uint64_t uc = RCDemoPointerForAccess(ucRaw);
-    uint32_t u18 = 0, u1c = 0, u20 = 0;
-    TXMP1Read(uc + 0x18, &u18, 4);
-    TXMP1Read(uc + 0x1c, &u1c, 4);
-    TXMP1Read(uc + 0x20, &u20, 4);
-    uint32_t v60 = 0, v64 = 0;
-    TXMP1Read(p + 0x60, &v60, 4); TXMP1Read(p + 0x64, &v64, 4);
-    TXMP1_LOG(@"P1Z12 PROC %s p=%#llx ro=%#llx back_match=%d uc=%#llx u18=%u u1c=%u u20=%u w60=%u w64=%u", tag, p, ro, roBack == p ? 1 : 0, uc, u18, u1c, u20, v60, v64);
+static void P1z13ReadCStr(uint64_t addr, char* out, int maxlen) {
+    int i = 0;
+    for (; i < maxlen - 1; i++) {
+        uint8_t c = 0;
+        if (!TXMP1Read(addr + i, &c, 1)) { break; }
+        if (c == 0) break;
+        if (c < 32 || c > 126) { out[i] = 0; return; }
+        out[i] = (char)c;
+    }
+    out[i] = 0;
+}
+
+static void P1z13ZoneInfo(const char* tag, uint64_t addr, uint64_t slide) {
+    uint64_t lo = TXMP1Read64(0xfffffff007bbbe0ULL + slide);
+    uint64_t hi = TXMP1Read64(0xfffffff007bbbe8ULL + slide);
+    if (!addr || addr < lo || addr > hi) {
+        TXMP1_LOG(@"P1Z13 ZONE %s addr=%#llx NOT in zone map [%#llx,%#llx]", tag, addr, lo, hi);
+        return;
+    }
+    uint64_t tbl = TXMP1Read64(0xfffffff007bbb140ULL + slide);
+    uint64_t off = (addr >> 10) & 0xffffffff0ULL;
+    uint16_t tag16 = 0;
+    if (!TXMP1Read(tbl + off, &tag16, 2)) { TXMP1_LOG(@"P1Z13 ZONE %s meta read fail", tag); return; }
+    uint32_t zid = tag16 & 0x3ff;
+    uint16_t zcnt = 0;
+    TXMP1Read(0xfffffff00ad2c226ULL + slide, &zcnt, 2);
+    uint64_t desc = 0xfffffff00ad2c240ULL + slide + (uint64_t)zid * 192ULL;
+    uint8_t db[192]; memset(db, 0, sizeof(db));
+    TXMP1Read(desc, db, sizeof(db));
+    uint64_t q0 = *(uint64_t*)(db + 0), q1 = *(uint64_t*)(db + 8), q2 = *(uint64_t*)(db + 16), q3 = *(uint64_t*)(db + 24);
+    uint64_t q4 = *(uint64_t*)(db + 32), q5 = *(uint64_t*)(db + 40), q6 = *(uint64_t*)(db + 48);
+    char nm[33] = {0};
+    uint64_t nameP = 0;
+    uint64_t qs[7] = {q0, q1, q2, q3, q4, q5, q6};
+    for (int k = 0; k < 7; k++) {
+        uint64_t unsl = qs[k] - slide;
+        if (unsl >= 0xfffffff007000000ULL && unsl < 0xfffffff00aa58000ULL) {
+            char tmp[33]; P1z13ReadCStr(qs[k], tmp, 32);
+            if (tmp[0] != 0) { strncpy(nm, tmp, 32); nameP = qs[k]; break; }
+        }
+    }
+    TXMP1_LOG(@"P1Z13 ZONE %s addr=%#llx zid=%u (zcnt=%u) desc=%#llx name='%s'", tag, addr, zid, zcnt, desc, nm);
+    TXMP1_LOG(@"P1Z13 ZDESC q0=%#llx q1=%#llx q2=%#llx q3=%#llx q4=%#llx q5=%#llx q6=%#llx", q0, q1, q2, q3, q4, q5, q6);
 }
 
 void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
@@ -497,9 +525,9 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       signal(SIGPIPE, SIG_IGN);
       NSString* docsDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-      NSString* tracePath = [docsDir stringByAppendingPathComponent:@"txm_trace_1z12.log"];
+      NSString* tracePath = [docsDir stringByAppendingPathComponent:@"txm_trace_1z13.log"];
       gTraceFd = open([tracePath UTF8String], O_WRONLY | O_CREAT | O_TRUNC, 0644);
-      TXMP1_LOG(@"TXMP1 PROBE START v1z12 (proc cred offsets + safe same-value writability tests)");
+      TXMP1_LOG(@"TXMP1 PROBE START v1z13 (pure read-only ucred offsets + zone SPTM flags audit)");
       int st = -1;
       for (int attempt = 0; attempt < 6; attempt++) {
           st = krw_init(^(NSString* line) { TXMP1_LOG(@"krw: %@", line); });
@@ -530,42 +558,43 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
       }
       uint64_t selfProc = 0;
       RCDemoResolveProcByPID(getpid(), &selfProc);
-      TXMP1_LOG(@"P1Z12 selfProc=%#llx myPid=%d", selfProc, getpid());
+      uint64_t roSelf = RCDemoPointerForAccess(TXMP1Read64(selfProc + 0x18));
+      uint64_t ucSelf = RCDemoPointerForAccess(TXMP1Read64(roSelf + 0x30));
+      TXMP1_LOG(@"P1Z13 self p=%#llx ro=%#llx uc(+0x30)=%#llx", selfProc, roSelf, ucSelf);
 
-      // Find exact p_pid offset(s) in proc by scanning u32 fields equal to getpid()
-      for (uint32_t off = 8; off < 0x400; off += 4) {
-          uint32_t v = 0; TXMP1Read(selfProc + off, &v, 4);
-          if ((int)v == getpid()) {
-              TXMP1_LOG(@"P1Z12 pid field offset candidate=%#x val=%d", off, v);
-          }
+      // Dump ucred u32 words 0x00..0x90 to find 501 (0x1f5) uid cluster
+      for (uint32_t off = 0; off < 0x90; off += 4) {
+          uint32_t v = 0; TXMP1Read(ucSelf + off, &v, 4);
+          TXMP1_LOG(@"P1Z13 UCSELF +0x%x = %#x (%u)", off, v, v);
       }
-      P1z12DumpProc("self", selfProc);
-
-      // Known proc* global dereferenced by kernel code itself at 0xfffffff007c5f260 (initproc or kernproc)
-      uint64_t gRaw = TXMP1Read64(0xfffffff007c5f260ULL + slide);
-      uint64_t gProc = RCDemoPointerForAccess(gRaw);
-      TXMP1_LOG(@"P1Z12 global 0x7c5f260 raw=%#llx decoded=%#llx", gRaw, gProc);
-      P1z12DumpProc("global_7c5f260", gProc);
-      // (no unverified global scans — only selfProc and the code-verified proc* global above are dereferenced)
-
-      // Same-value write tests on mutable proc fields (write EXACT original 8-byte value back)
-      uint64_t v60q = TXMP1Read64(selfProc + 0x60);
-      int w1 = krw_kwrite64_exact_noreadback(selfProc + 0x60, v60q);
-      uint64_t v60After = TXMP1Read64(selfProc + 0x60);
-      TXMP1_LOG(@"P1Z12 SAMEVAL WRITE proc+0x60 rc=%d match=%d", w1, v60After == v60q ? 1 : 0);
-
-      uint64_t roRawSelf = TXMP1Read64(selfProc + 0x18);
-      int w2 = krw_kwrite64_exact_noreadback(selfProc + 0x18, roRawSelf);
-      uint64_t roAfter = TXMP1Read64(selfProc + 0x18);
-      TXMP1_LOG(@"P1Z12 SAMEVAL WRITE proc+0x18 (p_ro slot) rc=%d match=%d", w2, roAfter == roRawSelf ? 1 : 0);
-
-      TXMP1_LOG(@"P1Z12 tests complete");
-      if (krw_duo_worker_io_quarantined()) {
-          TXMP1_LOG(@"quarantined; parking");
-          for (;;) sleep(3600);
+      // Also raw pointers in ucred 0x00..0x80 to find cr_label (autda pointer at +0x78 per AMFI disasm)
+      for (uint32_t off = 0x70; off <= 0x80; off += 8) {
+          uint64_t r = TXMP1Read64(ucSelf + off);
+          TXMP1_LOG(@"P1Z13 UCSELF ptr +0x%x = %#llx dec=%#llx", off, r, RCDemoPointerForAccess(r));
       }
+
+      // Zone info (read-only) for proc, proc_ro, ucred
+      P1z13ZoneInfo("self_proc", selfProc, slide);
+      P1z13ZoneInfo("self_proc_ro", roSelf, slide);
+      P1z13ZoneInfo("self_ucred", ucSelf, slide);
+
+      // Root ucred from known code-verified global proc* at 0x7c5f260
+      uint64_t gProc = RCDemoPointerForAccess(TXMP1Read64(0xfffffff007c5f260ULL + slide));
+      uint64_t gRo = RCDemoPointerForAccess(TXMP1Read64(gProc + 0x18));
+      uint64_t gUc = RCDemoPointerForAccess(TXMP1Read64(gRo + 0x30));
+      uint32_t pid24 = 0, pid40 = 0, pid60 = 0;
+      TXMP1Read(gProc + 0x24, &pid24, 4); TXMP1Read(gProc + 0x40, &pid40, 4); TXMP1Read(gProc + 0x60, &pid60, 4);
+      TXMP1_LOG(@"P1Z13 GLOB proc=%#llx ro=%#llx uc=%#llx u32@24=%u u32@40=%u u32@60=%u", gProc, gRo, gUc, pid24, pid40, pid60);
+      for (uint32_t off = 0; off < 0x90; off += 4) {
+          uint32_t v = 0; TXMP1Read(gUc + off, &v, 4);
+          if (off >= 0x10 && off <= 0x40) TXMP1_LOG(@"P1Z13 GUC +0x%x = %u", off, v);
+      }
+      P1z13ZoneInfo("glob_proc", gProc, slide);
+      P1z13ZoneInfo("glob_ucred", gUc, slide);
+
+      TXMP1_LOG(@"P1Z13 read-only audit complete");
       int ds = krw_deinit();
-      TXMP1_LOG(@"TXMP1 DONE krw_deinit=%d v1z12 w60=%d w18=%d", ds, w1, w2);
+      TXMP1_LOG(@"TXMP1 DONE krw_deinit=%d v1z13 ro_ok", ds);
       finish(ds == KRWStatusOK);
     });
 }
