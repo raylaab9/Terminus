@@ -13,6 +13,7 @@ static const uint64_t kSocketPageSize = 0x4000ULL;
 static const uint64_t kSocketMessageOffset = 0x100ULL;
 static const uint64_t kSocketExtentReferenceOffset = 0x200ULL;
 static const uint64_t kSocketMarkerOffset = 0x300ULL;
+static uint64_t s_pageAliasExport = 0;
 static const uint64_t kSocketReceiveQueueOffset = 0x70ULL;
 static const uint64_t kSocketReceiveTailOffset = 0x90ULL;
 static const uint64_t kSocketOriginalMarker = UINT64_C(0x4d4255464f524947);
@@ -611,6 +612,7 @@ static BOOL socket_install_and_verify(KRWContext* context, KRWSocketSetup* setup
         if (setup.scratchNeedsRestore) failure = failure ?: @"socket carrier scratch restore failed";
 
         if (passed && !setup.scratchNeedsRestore) {
+            s_pageAliasExport = setup.pageAlias;
             _socket.page = setup.page;
             _socket.fds[0] = setup.fds[0];
             _socket.fds[1] = setup.fds[1];
@@ -766,3 +768,5 @@ static BOOL socket_install_and_verify(KRWContext* context, KRWSocketSetup* setup
 }
 
 @end
+
+uint64_t KRWGetSocketPageAlias(void) { return s_pageAliasExport; }
