@@ -146,8 +146,59 @@ extern int syscall(int number, ...);
 extern void sys_icache_invalidate(void *addr, size_t size);
 
 #import <syslog.h>
+#import <execinfo.h>
 static int gTraceFd = -1;
 extern int ptrace(int request, pid_t pid, void* addr, int data);
+
+static int P1rU64Hex(char* out, uint64_t v) {
+    const char* hx = "0123456789abcdef";
+    char tmp[16]; int n = 0;
+    if (!v) { out[0] = '0'; return 1; }
+    while (v && n < 16) { tmp[n++] = hx[v & 0xf]; v >>= 4; }
+    for (int i = 0; i < n; i++) out[i] = tmp[n - 1 - i];
+    return n;
+}
+static void P1rAppendStr(char* buf, int* pos, const char* s) {
+    while (*s && *pos < 1500) buf[(*pos)++] = *s++;
+}
+static void P1rAppendHex(char* buf, int* pos, uint64_t v) {
+    if (*pos < 1460) *pos += P1rU64Hex(buf + *pos, v);
+}
+static volatile int gInTrap = 0;
+static void P1rTrapHandler(int sig, siginfo_t* si, void* ctx) {
+    (void)ctx;
+    char b[1600]; int pos = 0;
+    P1rAppendStr(b, &pos, "TRAP CAUGHT SIG=");
+    P1rAppendHex(b, &pos, (uint64_t)sig);
+    P1rAppendStr(b, &pos, " code=");
+    P1rAppendHex(b, &pos, (uint64_t)(uint32_t)si->si_code);
+    P1rAppendStr(b, &pos, " addr=");
+    P1rAppendHex(b, &pos, (uint64_t)si->si_addr);
+    P1rAppendStr(b, &pos, " tid=");
+    P1rAppendHex(b, &pos, (uint64_t)pthread_mach_thread_np(pthread_self()));
+    void* bt[24]; int n = backtrace(bt, 24);
+    for (int i = 0; i < n && pos < 1480; i++) {
+        P1rAppendStr(b, &pos, " ");
+        P1rAppendHex(b, &pos, (uint64_t)bt[i]);
+    }
+    b[pos] = '
+';
+    if (gTraceFd >= 0) { write(gTraceFd, b, pos); fsync(gTraceFd); }
+    b[pos - 1] = 0;
+    syslog(LOG_ALERT, "TXMP1R %s", b);
+    // Park this thread forever so the process NEVER exits and closes fake socket queue (no sbflush panic).
+    for (;;) sleep(3600);
+}
+static void P1rInstallTrap(void) {
+    stack_t ss; memset(&ss, 0, sizeof(ss));
+    ss.ss_sp = malloc(0x10000); ss.ss_size = 0x10000;
+    sigaltstack(&ss, NULL);
+    struct sigaction sa; memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = P1rTrapHandler; sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    int sigs[6] = {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGSYS};
+    for (int i = 0; i < 6; i++) sigaction(sigs[i], &sa, NULL);
+}
 #define TXMP1_LOG(fmt, ...) do { \
     NSString* _l = [NSString stringWithFormat:(fmt), ##__VA_ARGS__]; \
     const char* _c = [_l UTF8String]; \
@@ -306,7 +357,7 @@ static void* P1mWorker(void* arg) {
                   mainFt, mainExFl, (unsigned long long)gSigSize, dyFt, dyExFl, (unsigned long long)gDylibSigSize, dyPath ?: @"NONE", (unsigned long long)gMainFsize);
     }
     gMainFd = open(gExePathC, O_RDONLY);
-    void* execSrc = gMainFd >= 0 ? mmap(NULL, 0x10000, PROT_READ | PROT_EXEC, MAP_PRIVATE, gMainFd, 0) : MAP_FAILED;
+    void* execSrc = gMainFd >= 0 ? mmap(NULL, 0x60000, PROT_READ | PROT_EXEC, MAP_PRIVATE, gMainFd, 0) : MAP_FAILED;
     if (execSrc == MAP_FAILED) execSrc = NULL;
 
     P1mRemapFn fnRemap = (P1mRemapFn)dlsym(RTLD_DEFAULT, "mach_vm_remap");
@@ -494,10 +545,11 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
     void (^finish)(BOOL) = [completion copy];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       signal(SIGPIPE, SIG_IGN);
+      P1rInstallTrap();
       NSString* docsDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-      NSString* tracePath = [docsDir stringByAppendingPathComponent:@"txm_trace_1t.log"];
+      NSString* tracePath = [docsDir stringByAppendingPathComponent:@"txm_trace_1u.log"];
       gTraceFd = open([tracePath UTF8String], O_WRONLY | O_CREAT | O_TRUNC, 0644);
-      TXMP1_LOG(@"TXMP1 PROBE START v1t (traceFd=%d path=%@; cursor-gated pre-marshal sel41 race on Cat-A slots)", gTraceFd, tracePath);
+      TXMP1_LOG(@"TXMP1 PROBE START v1u (traceFd=%d path=%@; cursor-gated pre-marshal sel41 race on Cat-A slots)", gTraceFd, tracePath);
       int st = -1;
       for (int attempt = 0; attempt < 8; attempt++) {
           st = krw_init(^(NSString* line) { TXMP1_LOG(@"krw: %@", line); });
@@ -552,10 +604,14 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
       __sync_synchronize();
 
       uint64_t wThreadPort = 0;
+      TXMP1_LOG(@"STEP pre-port-resolve gEPort=%#llx self_task=%#llx", (unsigned long long)gEPort, (unsigned long long)lay->self_task);
       BOOL rok = RCDemoResolvePortKobject(lay->self_task, (mach_port_t)gEPort, &wThreadPort);
+      TXMP1_LOG(@"STEP post-port-resolve rok=%d wThreadPort=%#llx", rok, (unsigned long long)wThreadPort);
       uint64_t ksBase = 0;
       if (rok && wThreadPort >= gKmapMin && wThreadPort < gKmapMax) {
+          TXMP1_LOG(@"STEP pre-ks-read");
           uint64_t ksRaw = TXMP1Read64(wThreadPort + 0xf0);
+          TXMP1_LOG(@"STEP ksRaw=%#llx, next ss", (unsigned long long)ksRaw);
           uint64_t ssRaw = TXMP1Read64(wThreadPort + 0x150);
           uint64_t ssCanon = RCDemoPointerForAccess(ssRaw);
           if ((ksRaw & 0x3fffULL) == 0 && ksRaw >= gKmapMin && ksRaw + 0x4000 <= gKmapMax && ssCanon >= ksRaw && ssCanon < ksRaw + 0x4000) {
