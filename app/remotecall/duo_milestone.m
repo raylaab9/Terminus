@@ -973,6 +973,76 @@ static BOOL RCDuoRunSandboxExtension(RCDuoAddressSpace* space, uint64_t targetTa
     return YES;
 }
 
+
+static BOOL gRCRunPtraceHelperMode = NO;
+static pid_t gRCHelperTargetPid = 0;
+static char gRCHelperExePath[1024] = {0};
+static char gRCHelperOutPath[1024] = {0};
+
+static BOOL RCDuoRunPtraceHelperSpawn(RCDuoAddressSpace* space, uint64_t targetTask, uint64_t targetThread, uint64_t targetOriginalOptions, mach_port_t exceptionPort,
+                                      RCDuoExceptionMessage* pending, BOOL* pendingActive, krw_log_block_t logger, NSError** error) {
+    dlopen("/usr/lib/system/libsystem_c.dylib", RTLD_NOW | RTLD_GLOBAL);
+    uint64_t mallocFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "malloc");
+    uint64_t setjmpFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "setjmp");
+    if (!setjmpFn) setjmpFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "_setjmp");
+    uint64_t spawnFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "posix_spawn");
+    uint64_t usleepFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "usleep");
+    uint64_t waitpidFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "waitpid");
+    if (!mallocFn || !setjmpFn || !spawnFn || !usleepFn || !waitpidFn) {
+        return RCFail(error, 250, [NSString stringWithFormat:@"helper spawn symbols missing malloc=%llx setjmp=%llx spawn=%llx usleep=%llx waitpid=%llx",
+                                  (unsigned long long)mallocFn, (unsigned long long)setjmpFn, (unsigned long long)spawnFn, (unsigned long long)usleepFn, (unsigned long long)waitpidFn]);
+    }
+
+    uint64_t mallocArgs[1] = {0x8000};
+    uint64_t rbuf = 0;
+    if (!RCDuoRemoteDispatch(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, mallocFn, mallocArgs, 1, NULL, 0, &rbuf, error, @"helper-malloc") || !rbuf || rbuf > kDuoUserVAMask) {
+        return RCFail(error, 251, @"remote malloc for helper argv failed");
+    }
+
+    char pidStr[32];
+    snprintf(pidStr, sizeof(pidStr), "%d", (int)gRCHelperTargetPid);
+
+    if (!RCDuoWriteRemoteBytes(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, setjmpFn, rbuf, gRCHelperExePath, strlen(gRCHelperExePath) + 1, error, @"write-exe")) return NO;
+    const char* flagStr = "--p1z4-helper2";
+    if (!RCDuoWriteRemoteBytes(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, setjmpFn, rbuf + 0x1000, flagStr, strlen(flagStr) + 1, error, @"write-flag")) return NO;
+    if (!RCDuoWriteRemoteBytes(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, setjmpFn, rbuf + 0x1200, pidStr, strlen(pidStr) + 1, error, @"write-pidstr")) return NO;
+    if (!RCDuoWriteRemoteBytes(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, setjmpFn, rbuf + 0x1400, gRCHelperOutPath, strlen(gRCHelperOutPath) + 1, error, @"write-outpath")) return NO;
+
+    uint64_t argvs[5] = {rbuf, rbuf + 0x1000, rbuf + 0x1200, rbuf + 0x1400, 0};
+    if (!RCDuoWriteRemoteBytes(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, setjmpFn, rbuf + 0x1800, argvs, sizeof(argvs), error, @"write-argv")) return NO;
+    uint64_t envNull = 0;
+    if (!RCDuoWriteRemoteBytes(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, setjmpFn, rbuf + 0x1900, &envNull, 8, error, @"write-envp")) return NO;
+
+    uint64_t spawnArgs[6] = {rbuf + 0x2000, rbuf, 0, 0, rbuf + 0x1800, rbuf + 0x1900};
+    uint64_t spRet = 0;
+    if (!RCDuoRemoteDispatch(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, spawnFn, spawnArgs, 6, NULL, 0, &spRet, error, @"remote-posix_spawn")) {
+        syslog(LOG_ALERT, "P1Z5 SBX remote posix_spawn dispatch failed");
+        return NO;
+    }
+    int spawnPid = 0;
+    RCDuoReadRemoteUserBytes(targetTask, rbuf + 0x2000, &spawnPid, 4, NULL, @"read-spawn-pid");
+    RCLog(logger, @"P1Z5 SBX posix_spawn ret=%lld spawnPid=%d", (long long)spRet, spawnPid);
+    syslog(LOG_ALERT, "P1Z5 SBX posix_spawn ret=%lld spawnPid=%d", (long long)spRet, spawnPid);
+
+    if ((int)spRet == 0 && spawnPid > 1) {
+        int wpStatus = 0, wpid = 0;
+        for (int i = 0; i < 12; i++) {
+            uint64_t wpArgs[3] = {(uint64_t)spawnPid, rbuf + 0x2008, 1 /* WNOHANG */};
+            uint64_t wRet = 0;
+            if (!RCDuoRemoteDispatch(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, waitpidFn, wpArgs, 3, NULL, 0, &wRet, error, @"remote-waitpid")) break;
+            wpid = (int)wRet;
+            if (wpid == spawnPid) { RCDuoReadRemoteUserBytes(targetTask, rbuf + 0x2008, &wpStatus, 4, NULL, @"read-wpstatus"); break; }
+            uint64_t usArgs[1] = {100000};
+            uint64_t ur = 0;
+            RCDuoRemoteDispatch(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, usleepFn, usArgs, 1, NULL, 0, &ur, error, @"remote-usleep");
+        }
+        RCLog(logger, @"P1Z5 SBX helper waitpid=%d status=%#x", wpid, wpStatus);
+        syslog(LOG_ALERT, "P1Z5 SBX helper waitpid=%d status=%#x", wpid, wpStatus);
+    }
+    // Return YES even if posix_spawn failed so SpringBoard session restores cleanly and Terminus can read rc log.
+    return YES;
+}
+
 static BOOL RCRunDuoSession(const char* targetName, BOOL runOverlay, BOOL runSbx, krw_log_block_t logger, NSError** error) {
     if (gRCDuoWorkerIOQuarantined) return RCFail(error, 2, @"a previous RemoteCall retained unsafe kernel state; reboot required");
     if (!RCDemoCurrentLayout()) return RCFail(error, 1, @"RemoteCall requires a resolved layout");
@@ -1146,7 +1216,9 @@ static BOOL RCRunDuoSession(const char* targetName, BOOL runOverlay, BOOL runSbx
                                             &remotePID, &operationError, @"getpid");
     pid_t observedPID = (pid_t)remotePID;
     BOOL overlayPassed = getpidPassed && observedPID == springBoardPID;
-    if (overlayPassed && runSbx) {
+    if (overlayPassed && gRCRunPtraceHelperMode) {
+        overlayPassed = RCDuoRunPtraceHelperSpawn(&addressSpace, targetTask, targetThread, targetOriginalOptions, exceptionPort, &pending, &pendingActive, logger, &operationError);
+    } else if (overlayPassed && runSbx) {
         overlayPassed = RCDuoRunSandboxExtension(&addressSpace, targetTask, targetThread, targetOriginalOptions, exceptionPort, &pending, &pendingActive, targetName, logger, &operationError);
     } else if (overlayPassed && runOverlay) {
         overlayPassed = RCDuoRunOverlay(&addressSpace, targetThread, targetOriginalOptions, exceptionPort, &pending, &pendingActive, logger, &operationError);
@@ -1659,4 +1731,15 @@ BOOL krw_duo_remote_call(krw_log_block_t logger, NSError** error) {
 
 BOOL krw_duo_sbx_escape(krw_log_block_t logger, NSError** error) {
     return RCDuoRunOneTarget("SpringBoard", NO, YES, logger, error);
+}
+
+BOOL krw_duo_springboard_ptrace_helper(int targetPid, const char* exePath, const char* outPath, krw_log_block_t logger, NSError** error) {
+    if (!targetPid || targetPid < 2 || !exePath || !outPath) return NO;
+    gRCHelperTargetPid = targetPid;
+    strlcpy(gRCHelperExePath, exePath, sizeof(gRCHelperExePath));
+    strlcpy(gRCHelperOutPath, outPath, sizeof(gRCHelperOutPath));
+    gRCRunPtraceHelperMode = YES;
+    BOOL ok = RCDuoRunOneTarget("SpringBoard", NO, NO, logger, error);
+    gRCRunPtraceHelperMode = NO;
+    return ok;
 }
