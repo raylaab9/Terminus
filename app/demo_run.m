@@ -133,6 +133,8 @@ void DemoRunSbxKrw(void (^completion)(BOOL passed)) {
 #import <unistd.h>
 #import <stdatomic.h>
 
+extern long ptrace(int request, pid_t pid, void* addr, int data);
+
 #define TXMP1_LOG(fmt, ...) do { \
     NSString* _l = [NSString stringWithFormat:(fmt), ##__VA_ARGS__]; \
     os_log_info(OS_LOG_DEFAULT, "[TXMP1] %{public}@", _l); \
