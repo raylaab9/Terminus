@@ -229,12 +229,12 @@ static uint64_t P1iAnalyzeStack(uint64_t ksBase, uint64_t txmAS, int snapIdx, in
         selNaHits++;
         uint64_t q0 = *(uint64_t*)(buf + o);
         uint8_t b4 = (uint8_t)(q0 >> 32), b5 = (uint8_t)(q0 >> 40), b6 = (uint8_t)(q0 >> 48), b7 = (uint8_t)(q0 >> 56);
+        uint32_t nout = *(uint32_t*)(buf + o + 0x10);
         if (doLog && shown < 30) {
             shown++;
             uint64_t qm20 = *(uint64_t*)(buf + o - 0x20);
             uint64_t qm10 = *(uint64_t*)(buf + o - 0x10);
             uint64_t qm18 = *(uint64_t*)(buf + o - 0x18);
-            uint32_t nout = *(uint32_t*)(buf + o + 0x10);
             TXMP1_LOG(@"s%d rawSel off=%#x sel=%u na=%u b4..7=%u,%u,%u,%u nout=%u [p-0x20]=%#llx [p-0x10]=%#llx [p-0x18]=%#llx",
                       snapIdx, o, s, na, b4, b5, b6, b7, nout,
                       (unsigned long long)qm20, (unsigned long long)qm10, (unsigned long long)qm18);
