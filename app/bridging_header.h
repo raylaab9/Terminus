@@ -7,5 +7,6 @@ NS_ASSUME_NONNULL_BEGIN
 void DemoRun(BOOL remoteCall, void (^completion)(BOOL passed));
 void DemoRunSbxEscape(void (^completion)(BOOL passed));
 void DemoRunSbxKrw(void (^completion)(BOOL passed));
+void DemoRunTxmProbe1(void (^completion)(BOOL passed));
 
 NS_ASSUME_NONNULL_END

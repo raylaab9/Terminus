@@ -27,6 +27,7 @@ struct ContentView: View {
             if automatic("--krw-only") { run(remoteCall: false) }
             else if automatic("--sbx-escape") { runSbxEscape() }
             else if automatic("--sbx-krw") { runSbxKrw() }
+            else if automatic("--txm-probe1") { runTxmProbe1() }
             else if automatic("--auto-run") { run(remoteCall: true) }
         }
     }
@@ -48,6 +49,18 @@ struct ContentView: View {
             DispatchQueue.main.async {
                 running = false
                 status = success ? "SBX ESCAPE PASS" : "SBX ESCAPE FAILED"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(success ? 0 : 1) }
+            }
+        }
+    }
+    private func runTxmProbe1() {
+        guard !running else { return }
+        running = true
+        status = "RUNNING TXM PROBE1"
+        DemoRunTxmProbe1 { success in
+            DispatchQueue.main.async {
+                running = false
+                status = success ? "TXM PROBE1 DONE" : "TXM PROBE1 FAIL"
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(success ? 0 : 1) }
             }
         }
