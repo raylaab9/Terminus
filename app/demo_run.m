@@ -530,6 +530,7 @@ static void P1rPostExecAll(uint64_t mapAddr) {
 }
 
 
+#import <dirent.h>
 static void P1z7LogState(const char* tag, uint64_t txmAS, uint64_t procRO, uint64_t selfProc) {
     uint8_t ab = 0xee; TXMP1Read(txmAS + 0x30, &ab, 1);
     uint32_t csf = 0; TXMP1Read(procRO + 0x24, &csf, 4);
@@ -614,7 +615,7 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
       DIR* d0 = opendir("/private/var");
       int op0 = d0 ? 1 : 0; if (d0) closedir(d0);
       errno = 0;
-      int pt0 = ptrace(PT_TRACE_ME, getpid(), NULL, 0); int pte0 = errno;
+      int pt0 = ptrace(0 /*PT_TRACE_ME*/, getpid(), NULL, 0); int pte0 = errno;
       TXMP1_LOG(@"P1Z7 BASELINE sbFile=%d sbFork=%d opendirVar=%d ptraceTraceMe=%d errno=%d", sbFile0, sbFork0, op0, pt0, pte0);
 
       uint64_t origLflagQ = TXMP1Read64(selfProc + 0x448);
@@ -653,7 +654,7 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
                   }
 
                   errno = 0;
-                  int pt1 = ptrace(PT_TRACE_ME, getpid(), NULL, 0); int pte1 = errno;
+                  int pt1 = ptrace(0 /*PT_TRACE_ME*/, getpid(), NULL, 0); int pte1 = errno;
                   TXMP1_LOG(@"P1Z7 AFTER-CLEAR ptrace(PT_TRACE_ME) ret=%d errno=%d", pt1, pte1);
                   P1z7LogState("after-pt-while-cleared", txmAS, procRO, selfProc);
               }
