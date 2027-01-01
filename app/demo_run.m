@@ -475,6 +475,7 @@ static void* P1mWorker(void* arg) {
 }
 
 
+static sigjmp_buf gP1rJmp;
 static volatile sig_atomic_t g1z10Sig = 0;
 static volatile int g1z10Code = 0;
 static volatile unsigned long g1z10Addr = 0;
