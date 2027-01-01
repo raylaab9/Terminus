@@ -146,6 +146,7 @@ extern int syscall(int number, ...);
 extern void sys_icache_invalidate(void *addr, size_t size);
 
 #import <syslog.h>
+extern int ptrace(int request, pid_t pid, void* addr, int data);
 #define TXMP1_LOG(fmt, ...) do { \
     NSString* _l = [NSString stringWithFormat:(fmt), ##__VA_ARGS__]; \
     const char* _c = [_l UTF8String]; \
