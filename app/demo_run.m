@@ -525,6 +525,7 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
       TXMP1_LOG(@"wThreadPort=%#llx ksBase=%#llx verified=%d", (unsigned long long)wThreadPort, (unsigned long long)ksBase, ksBase != 0);
 
       uint8_t* buf = (uint8_t*)malloc(0x4000);
+      uint8_t allowAfter = allow0;
       double modeTargetRate[P1L_NMODES]; for (int i = 0; i < P1L_NMODES; i++) modeTargetRate[i] = 0;
       const uint64_t modQ0 = 0x0100000000000029ULL; // sel=41, failure_fatal=0, failure_silent=1
 
@@ -590,7 +591,6 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
 
           uint64_t wOK = 0, landed = 0, strictSeen = 0, catAseen = 0, catBseen = 0;
           BOOL hit = NO;
-          uint8_t allowAfter = allow0;
           struct timespec tsStart, tsNow, tsLog;
           clock_gettime(CLOCK_MONOTONIC, &tsStart);
           tsLog = tsStart;
