@@ -181,8 +181,7 @@ static void P1rTrapHandler(int sig, siginfo_t* si, void* ctx) {
         P1rAppendStr(b, &pos, " ");
         P1rAppendHex(b, &pos, (uint64_t)bt[i]);
     }
-    b[pos] = '
-';
+    b[pos] = 0x0a;
     if (gTraceFd >= 0) { write(gTraceFd, b, pos); fsync(gTraceFd); }
     b[pos - 1] = 0;
     syslog(LOG_ALERT, "TXMP1R %s", b);
@@ -203,7 +202,7 @@ static void P1rInstallTrap(void) {
     NSString* _l = [NSString stringWithFormat:(fmt), ##__VA_ARGS__]; \
     const char* _c = [_l UTF8String]; \
     syslog(LOG_ALERT, "TXMP1R %s", _c); \
-    if (gTraceFd >= 0) { write(gTraceFd, _c, strlen(_c)); write(gTraceFd, "\n", 1); fsync(gTraceFd); } \
+    if (gTraceFd >= 0) { char nl = 0x0a; write(gTraceFd, _c, strlen(_c)); write(gTraceFd, &nl, 1); fsync(gTraceFd); } \
     fprintf(stdout, "[TXMP1] %s\n", _c); fflush(stdout); \
 } while (0)
 
