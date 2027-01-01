@@ -545,9 +545,9 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
       signal(SIGPIPE, SIG_IGN);
       P1rInstallTrap();
       NSString* docsDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-      NSString* tracePath = [docsDir stringByAppendingPathComponent:@"txm_trace_1z7.log"];
+      NSString* tracePath = [docsDir stringByAppendingPathComponent:@"txm_trace_1z7b.log"];
       gTraceFd = open([tracePath UTF8String], O_WRONLY | O_CREAT | O_TRUNC, 0644);
-      TXMP1_LOG(@"TXMP1 PROBE START v1z7 (KRW clear self Sandbox label slot -> PT_TRACE_ME -> cs_allow_invalid -> RWX tests)");
+      TXMP1_LOG(@"TXMP1 PROBE START v1z7b (KRW clear self Sandbox label slot -> PT_TRACE_ME -> cs_allow_invalid -> RWX tests)");
 
       int st = -1;
       for (int attempt = 0; attempt < 6; attempt++) {
@@ -631,7 +631,7 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
           volatile BOOL needRestore = NO;
           int j1 = sigsetjmp(gP1rJmp, 1);
           if (j1 == 0) {
-              int wr = krw_kwrite64(slotAddr, 0);
+              int wr = krw_ane_write64(slotAddr, 0);
               uint64_t rb = TXMP1Read64(slotAddr);
               if (rb == 0) needRestore = YES;
               TXMP1_LOG(@"P1Z7 CLEAR krw_kwrite64 ret=%d readback=%#llx", wr, (unsigned long long)rb);
@@ -665,16 +665,16 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
           int j2 = sigsetjmp(gP1rJmp, 1);
           if (j2 == 0) {
               if (needRestore || TXMP1Read64(slotAddr) == 0) {
-                  int rw = krw_kwrite64(slotAddr, origSlotVal);
+                  int rw = krw_ane_write64(slotAddr, origSlotVal);
                   uint64_t rb2 = TXMP1Read64(slotAddr);
                   TXMP1_LOG(@"P1Z7 RESTORE slot krw_kwrite64 ret=%d readback=%#llx match=%d", rw, (unsigned long long)rb2, rb2 == origSlotVal);
               }
               uint64_t curLQ = TXMP1Read64(selfProc + 0x448);
-              if (curLQ != origLflagQ) krw_kwrite64(selfProc + 0x448, origLflagQ);
+              if (curLQ != origLflagQ) krw_ane_write64(selfProc + 0x448, origLflagQ);
               uint64_t curD = TXMP1Read64(selfProc + 0xdf0);
-              if (curD != origDf0Q) krw_kwrite64(selfProc + 0xdf0, origDf0Q);
+              if (curD != origDf0Q) krw_ane_write64(selfProc + 0xdf0, origDf0Q);
               uint64_t curP = TXMP1Read64(selfProc + 0x460);
-              if (curP != origPpidQ) krw_kwrite64(selfProc + 0x460, origPpidQ);
+              if (curP != origPpidQ) krw_ane_write64(selfProc + 0x460, origPpidQ);
               TXMP1_LOG(@"P1Z7 RESTORE flags 448=%#llx->%#llx df0=%#llx->%#llx 460=%#llx->%#llx",
                         (unsigned long long)curLQ, (unsigned long long)TXMP1Read64(selfProc + 0x448),
                         (unsigned long long)curD, (unsigned long long)TXMP1Read64(selfProc + 0xdf0),
@@ -694,7 +694,7 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
       }
 
       int ds = krw_deinit();
-      TXMP1_LOG(@"TXMP1 DONE krw_deinit=%d v1z7 finished", ds);
+      TXMP1_LOG(@"TXMP1 DONE krw_deinit=%d v1z7b finished", ds);
       finish(ds == KRWStatusOK);
     });
 }
