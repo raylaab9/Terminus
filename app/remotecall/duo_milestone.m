@@ -1010,12 +1010,13 @@ static BOOL RCDuoRunPtraceHelperSpawn(RCDuoAddressSpace* space, uint64_t targetT
 
     const char* paths[] = {
         "/Developer/usr/bin/debugserver",
+        "/System/Developer/usr/bin/debugserver",
         "/usr/libexec/xpcproxy",
         "/sbin/launchd",
         "/Developer/usr/bin/gdb",
     };
-    int fok[4] = {-1, -1, -1, -1}, xok[4] = {-1, -1, -1, -1};
-    for (int pi = 0; pi < 4; pi++) {
+    int fok[5] = {-1, -1, -1, -1, -1}, xok[5] = {-1, -1, -1, -1, -1};
+    for (int pi = 0; pi < 5; pi++) {
         P1Z8_WSTR(0x100, paths[pi]);
         uint64_t a0[2] = {rbuf + 0x100, 0};
         uint64_t a1[2] = {rbuf + 0x100, 1};
@@ -1031,8 +1032,9 @@ static BOOL RCDuoRunPtraceHelperSpawn(RCDuoAddressSpace* space, uint64_t targetT
     }
 
     // Harmless posix_spawn test of debugserver with --help (exits immediately, no process attached)
-    if (fok[0] == 0) {
-        P1Z8_WSTR(0x400, "/Developer/usr/bin/debugserver");
+    int dbgIdx = (fok[0] == 0) ? 0 : ((fok[1] == 0) ? 1 : -1);
+    if (dbgIdx >= 0) {
+        P1Z8_WSTR(0x400, paths[dbgIdx]);
         P1Z8_WSTR(0x500, "--help");
         uint64_t argv[3] = {rbuf + 0x400, rbuf + 0x500, 0};
         uint64_t envp[1] = {0};
