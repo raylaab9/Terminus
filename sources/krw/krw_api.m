@@ -126,7 +126,7 @@ int krw_kwrite64(uint64_t address, uint64_t value) {
 
 int krw_ane_write64(uint64_t address, uint64_t value) {
     @synchronized(KRWContext.class) {
-        if (!g_ctx || ![g_ctx primitiveActive]) return set_error(KRWStatusNotReady, @"ANE write requires active KRW");
+        if (!g_ctx || ![g_ctx isStableSocketCarrierActive]) return set_error(KRWStatusNotReady, @"ANE write requires active KRW");
         if ((address & 7) != 0) return set_error(KRWStatusInvalidArgument, @"ANE write address not 8-byte aligned");
         BOOL ok = (value == 0) ? [g_ctx zero64AtAddress:address loadResult:NULL]
                                : [g_ctx composedWrite64AtAddress:address value:value zeroLoadResult:NULL maxLoadResult:NULL];
