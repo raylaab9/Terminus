@@ -474,79 +474,110 @@ static void* P1mWorker(void* arg) {
     return NULL;
 }
 
-static sigjmp_buf gP1rJmp;
-static void P1rSigHandler(int sig) { siglongjmp(gP1rJmp, sig); }
 
-static void P1rPostExecAll(uint64_t mapAddr) {
-    struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = P1rSigHandler;
+static volatile sig_atomic_t g1z10Sig = 0;
+static volatile int g1z10Code = 0;
+static volatile unsigned long g1z10Addr = 0;
+static void P1z10SigHandler(int sig, siginfo_t* si, void* uc) {
+    g1z10Sig = sig;
+    if (si) { g1z10Code = si->si_code; g1z10Addr = (unsigned long)si->si_addr; }
+    siglongjmp(gP1rJmp, sig);
+}
+static void P1z10InstallSiginfo(void) {
+    struct sigaction sa; memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = P1z10SigHandler; sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL); sigaction(SIGILL, &sa, NULL);
-    uint32_t csf0 = 0; csops(getpid(), 0, &csf0, 4);
-    TXMP1_LOG(@"POSTEXEC start csflags(csops)=%#x map=%#llx", csf0, (unsigned long long)mapAddr);
-    uint32_t code[2] = {0xd2800540u, 0xd65f03c0u}; // mov x0, #42; ret
-    for (int t = 0; t < 5; t++) {
-        if (sigsetjmp(gP1rJmp, 1) != 0) { TXMP1_LOG(@"POSTEXEC test %d caught signal", t); continue; }
-        if (t == 0) {
-            void* p = mmap(NULL, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-            if (p == MAP_FAILED) { TXMP1_LOG(@"POSTEXEC t0 RW mmap failed errno=%d", errno); continue; }
-            memcpy(p, code, 8); sys_icache_invalidate(p, 8);
-            int mr = mprotect(p, 0x4000, PROT_READ | PROT_EXEC); int me = errno;
-            TXMP1_LOG(@"POSTEXEC t0 anon mprotect RX ret=%d errno=%d", mr, me);
-            if (mr == 0) TXMP1_LOG(@"POSTEXEC t0 CALL ret=%d (42=WIN)", ((int(*)(void))p)());
-        } else if (t == 1) {
-            void* rwx = mmap(NULL, 0x4000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
-            int re = errno;
-            TXMP1_LOG(@"POSTEXEC t1 RWX mmap=%p errno=%d", rwx, re);
-            if (rwx != MAP_FAILED) { memcpy(rwx, code, 8); sys_icache_invalidate(rwx, 8); TXMP1_LOG(@"POSTEXEC t1 CALL ret=%d (42=WIN)", ((int(*)(void))rwx)()); }
-        } else if (t == 2) {
-            char path[1200];
-            NSString* td = NSTemporaryDirectory();
-            snprintf(path, sizeof(path), "%s/p1r_unsigned_%u.bin", [td UTF8String], (unsigned int)getpid());
-            uint8_t blob[0x4000]; memset(blob, 0, sizeof(blob)); memcpy(blob, code, 8);
-            int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
-            if (fd >= 0) {
-                write(fd, blob, sizeof(blob)); unlink(path);
-                void* m = mmap(NULL, 0x4000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE, fd, 0);
-                int me2 = errno;
-                close(fd);
-                TXMP1_LOG(@"POSTEXEC t2 tmp file RWX mmap=%p errno=%d", m, me2);
-                if (m != MAP_FAILED) TXMP1_LOG(@"POSTEXEC t2 CALL ret=%d (42=WIN)", ((int(*)(void))m)());
-            } else TXMP1_LOG(@"POSTEXEC t2 open tmp failed errno=%d", errno);
-        } else if (t == 3) {
-            int pr = ptrace(0 /* PT_TRACE_ME */, getpid(), NULL, 0);
-            TXMP1_LOG(@"POSTEXEC t3 ptrace(PT_TRACE_ME) ret=%d errno=%d", pr, errno);
-        } else if (t == 4) {
-            typedef kern_return_t (*ProtFn)(mach_port_t, uint64_t, uint64_t, boolean_t, vm_prot_t);
-            ProtFn fnP = (ProtFn)dlsym(RTLD_DEFAULT, "mach_vm_protect");
-            void* p4 = mmap(NULL, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-            if (fnP && p4 != MAP_FAILED) {
-                memcpy(p4, code, 8); sys_icache_invalidate(p4, 8);
-                kern_return_t kr = fnP(mach_task_self(), (uint64_t)p4, 0x4000, 0, 5 | 0x10 /* VM_PROT_COPY */);
-                TXMP1_LOG(@"POSTEXEC t4 mach_vm_protect RX|COPY kr=%#x", kr);
-                if (kr == KERN_SUCCESS) TXMP1_LOG(@"POSTEXEC t4 CALL ret=%d (42=WIN)", ((int(*)(void))p4)());
-            } else TXMP1_LOG(@"POSTEXEC t4 setup failed fnP=%p p4=%p", (void*)fnP, p4);
-        }
+}
+static void P1z10FillCode(void* p, uint32_t movInsn) {
+    uint32_t insns[3] = {0xd503245fu, movInsn, 0xd65f03c0u}; // bti c; mov x0, #N; ret
+    memcpy(p, insns, 12);
+    sys_icache_invalidate(p, 16);
+}
+static void P1z10CallIt(const char* label, void* p) {
+    g1z10Sig = 0; g1z10Code = 0; g1z10Addr = 0;
+    if (sigsetjmp(gP1rJmp, 1) != 0) {
+        TXMP1_LOG(@"POSTEXEC %s CALL SIGNAL sig=%d code=%d addr=%#lx p=%p", label, (int)g1z10Sig, (int)g1z10Code, g1z10Addr, p);
+        return;
     }
-    TXMP1_LOG(@"POSTEXEC all tests finished");
+    int ret = ((int(*)(void))p)();
+    TXMP1_LOG(@"POSTEXEC %s CALL ret=%d (42=WIN / 43=JIT-WIN) p=%p", label, ret, p);
 }
 
+static void P1rPostExecAll(uint64_t mapAddr) {
+    P1z10InstallSiginfo();
+    uint32_t csf0 = 0; csops(getpid(), 0, &csf0, 4);
+    TXMP1_LOG(@"POSTEXEC-1z10 start csflags(csops)=%#x map=%#llx", csf0, (unsigned long long)mapAddr);
+    // t0: RW anon mmap -> write -> mprotect RX -> call -> mprotect RW -> rewrite -> mprotect RX -> call again
+    void* p0 = mmap(NULL, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (p0 != MAP_FAILED) {
+        P1z10FillCode(p0, 0xd2800540u); // mov x0, #42
+        int mr0 = mprotect(p0, 0x4000, PROT_READ | PROT_EXEC); int e0 = errno;
+        TXMP1_LOG(@"POSTEXEC t0 mprotect RX ret=%d errno=%d", mr0, e0);
+        if (mr0 == 0) P1z10CallIt("t0a-rw2rx-btic", p0);
+        int mr1 = mprotect(p0, 0x4000, PROT_READ | PROT_WRITE); int e1 = errno;
+        TXMP1_LOG(@"POSTEXEC t0b re-mprotect RW ret=%d errno=%d", mr1, e1);
+        if (mr1 == 0) {
+            P1z10FillCode(p0, 0xd2800560u); // mov x0, #43
+            int mr2 = mprotect(p0, 0x4000, PROT_READ | PROT_EXEC);
+            TXMP1_LOG(@"POSTEXEC t0b re-mprotect RX ret=%d errno=%d", mr2, errno);
+            if (mr2 == 0) P1z10CallIt("t0b-jit-reexec-43", p0);
+        }
+    } else TXMP1_LOG(@"POSTEXEC t0 RW mmap failed errno=%d", errno);
+// t1: direct RWX mmap -> call
+    void* rwx = mmap(NULL, 0x4000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
+    int re = errno;
+    TXMP1_LOG(@"POSTEXEC t1 RWX mmap=%p errno=%d", rwx, re);
+    if (rwx != MAP_FAILED) {
+        P1z10FillCode(rwx, 0xd2800540u);
+        P1z10CallIt("t1-rwx-btic", rwx);
+        // also test WITHOUT bti c to confirm BTI is the gate
+        uint32_t raw[2] = {0xd2800540u, 0xd65f03c0u};
+        memcpy(rwx, raw, 8); sys_icache_invalidate(rwx, 16);
+        if (sigsetjmp(gP1rJmp, 1) == 0) {
+            int rraw = ((int(*)(void))rwx)();
+            TXMP1_LOG(@"POSTEXEC t1b-nobtic CALL ret=%d (if works, BTI not enforced on anon)", rraw);
+        } else {
+            TXMP1_LOG(@"POSTEXEC t1b-nobtic caught signal sig=%d code=%d addr=%#lx (proves BTI!)", (int)g1z10Sig, (int)g1z10Code, g1z10Addr);
+        }
+    }
+    // t2: tmp file -> mmap RW -> write -> mprotect RX -> call
+    char path[1200];
+    NSString* td = NSTemporaryDirectory();
+    snprintf(path, sizeof(path), "%s/p1z10_unsigned_%u.bin", [td UTF8String], (unsigned int)getpid());
+    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        ftruncate(fd, 0x4000);
+        void* m = mmap(NULL, 0x4000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        TXMP1_LOG(@"POSTEXEC t2 file RW MAP_SHARED mmap=%p errno=%d", m, errno);
+        if (m != MAP_FAILED) {
+            uint32_t insns[3] = {0xd503245fu, 0xd2800540u, 0xd65f03c0u};
+            memcpy(m, insns, 12); msync(m, 0x4000, MS_SYNC);
+            int mr = mprotect(m, 0x4000, PROT_READ | PROT_EXEC); int me = errno;
+            TXMP1_LOG(@"POSTEXEC t2 file mprotect RX ret=%d errno=%d", mr, me);
+            if (mr == 0) P1z10CallIt("t2-file-rx-btic", m);
+        }
+        close(fd); unlink(path);
+    } else TXMP1_LOG(@"POSTEXEC t2 file open failed errno=%d", errno);
+    // t3: sandbox / csops status
+    uint32_t csf1 = 0; csops(getpid(), 0, &csf1, 4);
+    TXMP1_LOG(@"POSTEXEC-1z10 end csflags(csops)=%#x allowByte still expected 1", csf1);
+    TXMP1_LOG(@"POSTEXEC all tests finished");
+}
 
 static void P1z9LogState(const char* tag, uint64_t txmAS, uint64_t procRO, uint64_t selfProc) {
     uint8_t ab = 0xee; TXMP1Read(txmAS + 0x30, &ab, 1);
     uint32_t csf = 0; TXMP1Read(procRO + 0x24, &csf, 4);
-    uint32_t lflag = 0; TXMP1Read(selfProc + 0x448, &lflag, 4);
-    uint32_t lflag2 = 0; TXMP1Read(selfProc + 0xdf0, &lflag2, 4);
-    TXMP1_LOG(@"P1Z9 STATE [%s] allowByte=%u csflags=%#x lflag448=%#x lflagdf0=%#x", tag, ab, csf, lflag, lflag2);
+    TXMP1_LOG(@"P1Z10 STATE [%s] allowByte=%u csflags=%#x", tag, ab, csf);
 }
 
 void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
     void (^finish)(BOOL) = [completion copy];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       signal(SIGPIPE, SIG_IGN);
-      P1rInstallTrap();
       NSString* docsDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-      NSString* tracePath = [docsDir stringByAppendingPathComponent:@"txm_trace_1z9.log"];
+      NSString* tracePath = [docsDir stringByAppendingPathComponent:@"txm_trace_1z10.log"];
       gTraceFd = open([tracePath UTF8String], O_WRONLY | O_CREAT | O_TRUNC, 0644);
-      TXMP1_LOG(@"TXMP1 PROBE START v1z9 (PC debugserver vAttach -> cs_allow_invalid -> PT_DETACH resume -> unsigned tests)");
+      TXMP1_LOG(@"TXMP1 PROBE START v1z10 (bti c landing pads + siginfo + JIT rewrite tests)");
       int st = -1;
       for (int attempt = 0; attempt < 6; attempt++) {
           st = krw_init(^(NSString* line) { TXMP1_LOG(@"krw: %@", line); });
@@ -582,27 +613,26 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
       uint64_t txmAS = RCDemoPointerForAccess(TXMP1Read64(pmap + 0x88));
       uint64_t procRO = RCDemoPointerForAccess(TXMP1Read64(selfProc + 0x18));
       P1z9LogState("baseline", txmAS, procRO, selfProc);
-      TXMP1_LOG(@"P1Z9 READY pid=%d txmAS=%#llx", getpid(), (unsigned long long)txmAS);
+      TXMP1_LOG(@"P1Z10 READY pid=%d txmAS=%#llx", getpid(), (unsigned long long)txmAS);
 
       CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
       CFAbsoluteTime firstAllowSeen = 0;
-      uint8_t prevAb = 0; uint32_t prevLflag = 0;
+      uint8_t prevAb = 0;
       BOOL ranTests = NO;
       int polls = 0;
       while (CFAbsoluteTimeGetCurrent() - t0 < 150.0) {
           uint8_t ab = 0; TXMP1Read(txmAS + 0x30, &ab, 1);
-          uint32_t lflag = 0; TXMP1Read(selfProc + 0x448, &lflag, 4);
           polls++;
-          if (ab != prevAb || lflag != prevLflag || polls % 30 == 0) {
+          if (ab != prevAb || polls % 30 == 0) {
               P1z9LogState(ab != prevAb ? "allow-change" : "poll", txmAS, procRO, selfProc);
-              prevAb = ab; prevLflag = lflag;
+              prevAb = ab;
           }
           if (ab == 1 && firstAllowSeen == 0) {
               firstAllowSeen = CFAbsoluteTimeGetCurrent();
-              TXMP1_LOG(@"P1Z9 allowByte==1 FIRST SEEN! Will run unsigned tests after 8s settle/resume window");
+              TXMP1_LOG(@"P1Z10 allowByte==1 FIRST SEEN! Will run unsigned tests after 6s settle window");
           }
-          if (ab == 1 && firstAllowSeen != 0 && (CFAbsoluteTimeGetCurrent() - firstAllowSeen) >= 8.0) {
-              TXMP1_LOG(@"P1Z9 running POSTEXEC unsigned code tests now (allowByte=1 persisted %.1fs)", CFAbsoluteTimeGetCurrent() - firstAllowSeen);
+          if (ab == 1 && firstAllowSeen != 0 && (CFAbsoluteTimeGetCurrent() - firstAllowSeen) >= 6.0) {
+              TXMP1_LOG(@"P1Z10 running POSTEXEC unsigned code tests now");
               P1rPostExecAll(map);
               ranTests = YES;
               P1z9LogState("after-postexec", txmAS, procRO, selfProc);
@@ -612,13 +642,13 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
       }
 
       uint8_t abEnd = 0; TXMP1Read(txmAS + 0x30, &abEnd, 1);
-      TXMP1_LOG(@"P1Z9 loop finished ranTests=%d final allowByte=%u elapsed=%.1fs", ranTests, abEnd, CFAbsoluteTimeGetCurrent() - t0);
+      TXMP1_LOG(@"P1Z10 loop finished ranTests=%d final allowByte=%u", ranTests, abEnd);
       if (krw_duo_worker_io_quarantined()) {
           TXMP1_LOG(@"RemoteCall quarantined; parking forever");
           for (;;) sleep(3600);
       }
       int ds = krw_deinit();
-      TXMP1_LOG(@"TXMP1 DONE krw_deinit=%d v1z9 allowByte=%u ranTests=%d", ds, abEnd, ranTests);
+      TXMP1_LOG(@"TXMP1 DONE krw_deinit=%d v1z10 allowByte=%u ranTests=%d", ds, abEnd, ranTests);
       finish(ds == KRWStatusOK && ranTests);
     });
 }
