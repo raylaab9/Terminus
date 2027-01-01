@@ -581,7 +581,7 @@ void DemoRunTxmProbe1(void (^completion)(BOOL passed)) {
       uint64_t pmap = RCDemoPointerForAccess(TXMP1Read64(map + 0x58));
       uint64_t txmAS = RCDemoPointerForAccess(TXMP1Read64(pmap + 0x88));
       uint64_t procRO = RCDemoPointerForAccess(TXMP1Read64(selfProc + 0x18));
-      uint64_t gateByteAddr = 0xfffffff007c080ed0ULL + info.kernelSlide;
+      uint64_t gateByteAddr = 0xfffffff007c08ed0ULL + info.kernelSlide;
       TXMP1_LOG(@"selfProc=%#llx map=%#llx pmap=%#llx txmAS=%#llx pid=%d", (unsigned long long)selfProc, (unsigned long long)map, (unsigned long long)pmap, (unsigned long long)txmAS, getpid());
       P1z3LogState("baseline", txmAS, procRO, map, selfProc, gateByteAddr);
 
